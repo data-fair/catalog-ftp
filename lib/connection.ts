@@ -1,4 +1,6 @@
 import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
+import { resolvePublicAddress } from '@data-fair/lib-node/ssrf.js'
 import { Client, type AccessOptions } from 'basic-ftp'
 import type { FTPConfig } from '#types'
 
@@ -54,7 +56,14 @@ export const openFTPClient = async (catalogConfig: FTPConfig, secrets: Record<st
   const client = new Client(30000)
   const access = ftpAccessOptions(catalogConfig, secrets)
   try {
-    await client.access(access)
+    // the host is chosen by the user: refuse non public addresses (SSRF) and connect to the
+    // checked IP, resolving the host again could give another address (DNS rebinding)
+    // the data connections use the IP of the control connection (EPSV, or PASV with
+    // basic-ftp's default allowSeparateTransferHost: false)
+    const ip = await resolvePublicAddress(access.host!)
+    // the certificate is still verified against the host name (and the custom CA if any)
+    const secureOptions = isIP(access.host!) ? access.secureOptions : { ...access.secureOptions, servername: access.host }
+    await client.access({ ...access, host: ip, secureOptions })
   } catch (err) {
     client.close()
     throw await ftpConnectionError(err, access)
